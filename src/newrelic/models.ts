@@ -1,0 +1,142 @@
+export interface MonitorOptions {
+  validation_string: string | null
+  verify_ssl: boolean
+  bypass_head_request: boolean
+  treat_redirect_as_failure: boolean
+  response_validation_enabled: boolean
+  custom_headers: any[]
+}
+
+function parseOptions(d: any): MonitorOptions {
+  if (!d) return defaultOptions()
+  return {
+    validation_string: d.validationString ?? null,
+    verify_ssl: d.verifySSL ?? true,
+    bypass_head_request: d.bypassHEADRequest ?? false,
+    treat_redirect_as_failure: d.treatRedirectAsFailure ?? false,
+    response_validation_enabled: d.responseValidationEnabled ?? false,
+    custom_headers: d.customHeaders ?? [],
+  }
+}
+
+function defaultOptions(): MonitorOptions {
+  return {
+    validation_string: null,
+    verify_ssl: true,
+    bypass_head_request: false,
+    treat_redirect_as_failure: false,
+    response_validation_enabled: false,
+    custom_headers: [],
+  }
+}
+
+export interface NRMonitor {
+  id: string
+  name: string
+  type: string
+  frequency: number
+  uri: string | null
+  locations: string[]
+  status: string
+  sla_threshold: number
+  options: MonitorOptions
+  tags: string[]
+  script: string | null
+  steps: any[] | null
+}
+
+export function monitorFromApi(d: any): NRMonitor {
+  return {
+    id: d.id,
+    name: d.name,
+    type: d.type,
+    frequency: d.frequency ?? 10,
+    uri: d.uri ?? null,
+    locations: d.locations ?? [],
+    status: d.status ?? 'ENABLED',
+    sla_threshold: parseFloat(d.slaThreshold ?? 7.0),
+    options: parseOptions(d.options),
+    tags: d.tags ?? [],
+    script: null,
+    steps: d.steps ?? null,
+  }
+}
+
+export function monitorFromStored(d: any): NRMonitor {
+  const opts = d.options ?? {}
+  return {
+    id: d.id,
+    name: d.name,
+    type: d.type,
+    frequency: d.frequency ?? 10,
+    uri: d.uri ?? null,
+    locations: d.locations ?? [],
+    status: d.status ?? 'ENABLED',
+    sla_threshold: parseFloat(d.sla_threshold ?? 7.0),
+    options: {
+      validation_string: opts.validation_string ?? null,
+      verify_ssl: opts.verify_ssl ?? true,
+      bypass_head_request: opts.bypass_head_request ?? false,
+      treat_redirect_as_failure: opts.treat_redirect_as_failure ?? false,
+      response_validation_enabled: opts.response_validation_enabled ?? false,
+      custom_headers: opts.custom_headers ?? [],
+    },
+    tags: d.tags ?? [],
+    script: d.script ?? null,
+    steps: d.steps ?? null,
+  }
+}
+
+export function monitorToDict(m: NRMonitor): any {
+  return {
+    id: m.id,
+    name: m.name,
+    type: m.type,
+    frequency: m.frequency,
+    uri: m.uri,
+    locations: m.locations,
+    status: m.status,
+    sla_threshold: m.sla_threshold,
+    options: {
+      validation_string: m.options.validation_string,
+      verify_ssl: m.options.verify_ssl,
+      bypass_head_request: m.options.bypass_head_request,
+      treat_redirect_as_failure: m.options.treat_redirect_as_failure,
+      response_validation_enabled: m.options.response_validation_enabled,
+      custom_headers: m.options.custom_headers,
+    },
+    tags: m.tags,
+    script: m.script,
+    steps: m.steps,
+  }
+}
+
+export function isEnabled(m: NRMonitor): boolean {
+  return m.status === 'ENABLED'
+}
+
+/** DISABLED monitors are explicitly turned off and skipped by default.
+ *  MUTED monitors still run but suppress alerts — they are kept by default. */
+export function isDisabled(m: NRMonitor): boolean {
+  return m.status === 'DISABLED'
+}
+
+export function isScripted(m: NRMonitor): boolean {
+  return m.type === 'SCRIPT_BROWSER' || m.type === 'SCRIPT_API'
+}
+
+export interface SecureCredential {
+  key: string
+  description: string
+  created_at: string
+  last_updated: string
+}
+
+export function credentialFromApi(d: any): SecureCredential {
+  return {
+    key: d.key,
+    description: d.description ?? '',
+    created_at: d.createdAt ?? '',
+    last_updated: d.lastUpdated ?? '',
+  }
+}

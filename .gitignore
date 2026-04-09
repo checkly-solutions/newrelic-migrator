@@ -1,0 +1,29 @@
+# ── Sensitive config ──────────────────────────────────────────
+config.yml
+config.*.yml
+
+# ── Migration output (contains NR account data + API scripts) ─
+output/
+
+# ── Migration report (contains monitor names, URLs, account metadata) ─
+migration_report.json
+
+# ── Dependencies ───────────────────────────────────────────────
+node_modules/
+
+# ── TypeScript build ───────────────────────────────────────────
+dist/
+
+# ── OS / editor ────────────────────────────────────────────────
+.DS_Store
+*.swp
+.idea/
+.vscode/settings.json
+
+# ── Playwright MCP session artifacts ──────────────────────────
+.playwright-mcp/
+
+# ── Legacy Python artifacts (no longer used) ──────────────────
+requirements.txt
+*.py
+__pycache__/
