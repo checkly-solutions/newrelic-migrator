@@ -155,7 +155,7 @@ async function stepDiscover(config: Config): Promise<boolean> {
   const rawDir = path.join(outputDir, 'raw')
   fs.mkdirSync(rawDir, { recursive: true })
 
-  const { NewRelicClient, NewRelicAPIError } = await import('./newrelic/client.js')
+  const { NewRelicClient } = await import('./newrelic/client.js')
   const { fetchMonitorsPaginated, fetchCredentials, fetchScripts, saveMonitors, saveCredentials } =
     await import('./newrelic/fetcher.js')
   const { isEnabled, isDisabled, isScripted } = await import('./newrelic/models.js')
@@ -220,6 +220,9 @@ async function stepDiscover(config: Config): Promise<boolean> {
   // 5. Detect private locations
   const { LOCATION_MAP } = await import('./checkly/generators/base.js')
   const privateLocs = detectPrivateLocations(monitors, LOCATION_MAP)
+
+  // 5b. Scan scripts for $env.KEY references
+  const envRefMap = scanEnvRefs(monitors)
 
   // Try to resolve private location names from NR API
   const privateLocNames: Record<string, string> = {}
@@ -301,28 +304,59 @@ async function stepDiscover(config: Config): Promise<boolean> {
     console.log(`  Scripts fetched    : ${scripted - scriptErrors.filter(e => e.step === 'fetch_script').length}/${scripted} scripted, ${steps - scriptErrors.filter(e => e.step === 'fetch_steps').length}/${steps} step monitors`)
   }
 
-  // Private locations section
-  if (privateLocs.size > 0) {
+  // ACTION REQUIRED block — only when there is something to prepare
+  const hasPrereqs = envRefMap.size > 0 || privateLocs.size > 0
+  if (hasPrereqs) {
     console.log()
-    console.log(`  ⚠ Private locations detected : ${privateLocs.size} location(s)`)
-    console.log()
-    for (const [locId, monitorNames] of privateLocs.entries()) {
-      const name = privateLocNames[locId]
-      const display = name ? `${name} (${locId})` : locId
-      console.log(`    ${display}`)
-      for (const mName of monitorNames) {
-        console.log(`      → ${mName}`)
+    console.log('╔' + '═'.repeat(60) + '╗')
+    console.log('║  ACTION REQUIRED — Prepare Checkly before migrating' + ' '.repeat(8) + '║')
+    console.log('╚' + '═'.repeat(60) + '╝')
+
+    let sectionIdx = 1
+
+    // ① Credentials / env vars
+    if (envRefMap.size > 0) {
+      console.log()
+      console.log(`  ${sectionIdx++}) CREDENTIALS  (${envRefMap.size} variable(s) detected in scripts)`)
+      console.log()
+      console.log(`     After migrating, run: npx tsx src/cli.ts --step credentials`)
+      console.log(`     Then fill in values:  bash output/set_checkly_env.sh`)
+      console.log()
+      for (const [varName, monNames] of envRefMap.entries()) {
+        const monList = monNames.join(', ')
+        console.log(`     ${'$env.' + varName}  →  ${monList}`)
       }
     }
+
+    // ② Private locations
+    if (privateLocs.size > 0) {
+      console.log()
+      console.log(`  ${sectionIdx++}) PRIVATE LOCATIONS  (${privateLocs.size} location(s) detected)`)
+      console.log()
+      console.log(`     Create matching locations in Checkly before migrating:`)
+      console.log(`     → https://app.checklyhq.com/private-locations/`)
+      console.log()
+      for (const [locId, monitorNames] of privateLocs.entries()) {
+        const name = privateLocNames[locId]
+        const display = name ? `${name} (${locId})` : locId
+        console.log(`     ${display}`)
+        for (const mName of monitorNames) {
+          console.log(`       → ${mName}`)
+        }
+      }
+      console.log()
+      console.log(`     ⚠ Until configured, these monitors will default to 'us-east-1' during migration.`)
+    }
+
     console.log()
-    console.log('    These monitors will default to \'us-east-1\' during migration.')
-    console.log('    Set up matching private locations in Checkly before deploying:')
-    console.log('    https://www.checklyhq.com/docs/private-locations/')
+    console.log('  ' + '─'.repeat(58))
+    console.log('  Once ready, run the migration steps below:')
+    console.log('  ' + '─'.repeat(58))
   }
-  console.log()
 
   // Print per-type migration commands
-  console.log('  Migration commands (run in any order after discover):')
+  console.log()
+  console.log('  Migration commands (run in any order):')
   console.log()
   for (const [stepName, nrType] of Object.entries(STEP_TYPE_MAP)) {
     const n = counts[nrType] ?? 0
@@ -331,14 +365,13 @@ async function stepDiscover(config: Config): Promise<boolean> {
     const needsAI = ['STEP_MONITOR'].includes(nrType)
     const autoConverted = ['SCRIPT_BROWSER', 'SCRIPT_API'].includes(nrType)
     console.log(`    npx tsx src/cli.ts --step ${stepName.padEnd(18)} # ${n} monitor(s) — ${label}`)
-    if (autoConverted) console.log(`    ${''.padEnd(18 + 20)}  → auto-converted to Playwright (AI fallback generated for any stubs)`)
-    if (needsAI) console.log(`    ${''.padEnd(18 + 20)}  → AI-assisted conversion (see BATCH_PROMPT.md after running)`)
+    if (autoConverted) console.log(`    ${''.padEnd(38)}  → auto-converted to Playwright (AI fallback generated for any stubs)`)
+    if (needsAI) console.log(`    ${''.padEnd(38)}  → AI-assisted conversion (see BATCH_PROMPT.md after running)`)
   }
   if (credentials.length > 0) {
     console.log(`    npx tsx src/cli.ts --step credentials`)
   }
   console.log(`    npx tsx src/cli.ts --step report`)
-
 
   console.log()
   console.log(`  Project scaffold created in ${outputDir}/`)
@@ -681,6 +714,31 @@ async function runChecklyTest(
   }
 
   return results
+}
+
+/**
+ * Scans monitor scripts and step definitions for $env.KEY references.
+ * Returns a map of variable name → list of monitor names that use it.
+ */
+function scanEnvRefs(monitors: any[]): Map<string, string[]> {
+  const result = new Map<string, string[]>()
+  const pattern = /\$env\.([A-Z0-9_]+)/g
+  for (const monitor of monitors) {
+    const sources: string[] = []
+    if (monitor.script) sources.push(monitor.script)
+    if (monitor.steps) sources.push(JSON.stringify(monitor.steps))
+    for (const source of sources) {
+      pattern.lastIndex = 0
+      let match: RegExpExecArray | null
+      while ((match = pattern.exec(source)) !== null) {
+        const varName = match[1]
+        const existing = result.get(varName) ?? []
+        if (!existing.includes(monitor.name)) existing.push(monitor.name)
+        result.set(varName, existing)
+      }
+    }
+  }
+  return result
 }
 
 function detectPrivateLocations(
