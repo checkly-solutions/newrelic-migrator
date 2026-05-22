@@ -215,6 +215,46 @@ interface FlatResult {
 
 function flattenExpr(expr: t.Expression, ctx: Ctx): FlatResult {
 
+  // ── expr.catch(handler) → flatten the chain, wrap in try/catch ──────────
+  // We never silently drop a .catch handler — its body is preserved verbatim
+  // inside a try/catch that wraps the flattened promise chain. This keeps
+  // any custom logging, retries, or error transformation intact while still
+  // letting the chain be converted to async/await.
+  if (
+    t.isCallExpression(expr) &&
+    t.isMemberExpression(expr.callee) &&
+    t.isIdentifier(expr.callee.property, { name: 'catch' })
+  ) {
+    const base = expr.callee.object as t.Expression
+    const handler = expr.arguments[0]
+    const baseResult = flattenExpr(base, ctx)
+
+    if (!handler || (!t.isFunctionExpression(handler) && !t.isArrowFunctionExpression(handler))) {
+      // No usable handler — keep the chain as-is and emit a note
+      ctx.warn('.catch() with non-function argument — error handling not preserved')
+      return baseResult
+    }
+
+    const errParam = handler.params[0]
+    const errName = t.isIdentifier(errParam) ? errParam.name : 'err'
+    const handlerBody = t.isBlockStatement(handler.body)
+      ? handler.body.body
+      : [t.expressionStatement(handler.body as t.Expression)]
+
+    // Materialise the base chain's trailing async value so nothing is lost
+    const tryStmts: t.Statement[] = [...baseResult.stmts]
+    if (baseResult.valueExpr && baseResult.isAsync) {
+      tryStmts.push(t.expressionStatement(t.awaitExpression(baseResult.valueExpr)))
+    }
+
+    const tryCatch = t.tryStatement(
+      t.blockStatement(tryStmts),
+      t.catchClause(t.identifier(errName), t.blockStatement(handlerBody)),
+    )
+
+    return { stmts: [tryCatch], isAsync: false }
+  }
+
   // ── expr.then(callback) ─────────────────────────────────────────────────
   if (
     t.isCallExpression(expr) &&
@@ -253,8 +293,9 @@ function flattenExpr(expr: t.Expression, ctx: Ctx): FlatResult {
           t.variableDeclarator(t.identifier(uniqueName), init),
         ]))
 
-        stmts.push(...flattenBody(bodyStmts, ctx))
-        return { stmts, isAsync: false }
+        const bodyResult = flattenBody(bodyStmts, ctx)
+        stmts.push(...bodyResult.stmts)
+        return { stmts, valueExpr: bodyResult.valueExpr, isAsync: bodyResult.isAsync ?? false }
       }
     } else if (baseResult.valueExpr && baseResult.isAsync) {
       // No param to bind, but side-effectful async call must be awaited
@@ -265,8 +306,9 @@ function flattenExpr(expr: t.Expression, ctx: Ctx): FlatResult {
     const cbBody = t.isBlockStatement(cb.body)
       ? [...cb.body.body]
       : [t.returnStatement(cb.body as t.Expression)]
-    stmts.push(...flattenBody(cbBody, ctx))
-    return { stmts, isAsync: false }
+    const bodyResult = flattenBody(cbBody, ctx)
+    stmts.push(...bodyResult.stmts)
+    return { stmts, valueExpr: bodyResult.valueExpr, isAsync: bodyResult.isAsync ?? false }
   }
 
   // ── $browser.get(url) → page.goto(url) ──────────────────────────────────
@@ -288,6 +330,36 @@ function flattenExpr(expr: t.Expression, ctx: Ctx): FlatResult {
       valueExpr: memberCall('page', 'locator', [t.stringLiteral(selector)]),
       isAsync: false,  // page.locator() is synchronous
     }
+  }
+
+  // ── $browser.waitForElement(By.xxx, timeout) ────────────────────────────
+  // Same shape as waitForAndFindElement — returns a located element after
+  // waiting for it. Playwright equivalent: locator().waitFor() then use the
+  // locator as the result.
+  if (isBrowserCall(expr, 'waitForElement') || isBrowserCall(expr, 'waitForVisible')) {
+    const args = (expr as t.CallExpression).arguments
+    const byArg = args[0]
+    const timeout = args[1] as t.Expression | undefined
+    const selector = byArgToSelector(byArg as t.Node, ctx)
+    const locatorExpr = memberCall('page', 'locator', [t.stringLiteral(selector)])
+    const waitOpts: t.Expression[] = timeout
+      ? [t.objectExpression([t.objectProperty(t.identifier('timeout'), timeout)])]
+      : []
+    const varName = ctx.uniqueVar('locator')
+    const stmts: t.Statement[] = [
+      t.variableDeclaration('const', [
+        t.variableDeclarator(t.identifier(varName), locatorExpr),
+      ]),
+      t.expressionStatement(
+        t.awaitExpression(
+          t.callExpression(
+            t.memberExpression(t.identifier(varName), t.identifier('waitFor')),
+            waitOpts,
+          )
+        )
+      ),
+    ]
+    return { stmts, valueExpr: t.identifier(varName), isAsync: false }
   }
 
   // ── $browser.waitForAndFindElement(By.xxx, timeout) ─────────────────────
@@ -341,6 +413,26 @@ function flattenExpr(expr: t.Expression, ctx: Ctx): FlatResult {
   // ── $browser.executeScript(fn, ...args) → page.evaluate(fn, ...args) ────
   if (isBrowserCall(expr, 'executeScript')) {
     const args = (expr as t.CallExpression).arguments as t.Expression[]
+    // Special-case scrollIntoView: NR scripts commonly do
+    //   $browser.executeScript("arguments[0].scrollIntoView(true);", element)
+    // Playwright exposes this directly on the locator. We ONLY collapse when
+    // the executed string is a pure scrollIntoView call — nothing else — so
+    // we don't lose any sibling DOM manipulation hidden in the same string.
+    const first = args[0]
+    if (
+      t.isStringLiteral(first) &&
+      isPureScrollIntoView(first.value) &&
+      args[1]
+    ) {
+      return {
+        stmts: [],
+        valueExpr: t.callExpression(
+          t.memberExpression(args[1], t.identifier('scrollIntoViewIfNeeded')),
+          [],
+        ),
+        isAsync: true,
+      }
+    }
     ctx.warn('$browser.executeScript() → page.evaluate() — verify JS context still applies')
     return { stmts: [], valueExpr: memberCall('page', 'evaluate', args), isAsync: true }
   }
@@ -383,17 +475,22 @@ function flattenExpr(expr: t.Expression, ctx: Ctx): FlatResult {
 // Process a callback body (list of statements)
 // ---------------------------------------------------------------------------
 
-function flattenBody(stmts: t.Statement[], ctx: Ctx): t.Statement[] {
+function flattenBody(stmts: t.Statement[], ctx: Ctx): { stmts: t.Statement[]; valueExpr?: t.Expression; isAsync?: boolean } {
   const result: t.Statement[] = []
+  let lastValueExpr: t.Expression | undefined
+  let lastIsAsync = false
 
   for (const stmt of stmts) {
-    // return <promise_chain> → flatten it
+    // return <promise_chain> → flatten it AND remember the value so that the
+    // surrounding .then() chain can propagate it to the next callback's param.
     if (t.isReturnStatement(stmt) && stmt.argument) {
       const ret = flattenExpr(stmt.argument, ctx)
       result.push(...ret.stmts)
-      if (ret.valueExpr && ret.isAsync) {
-        result.push(t.expressionStatement(t.awaitExpression(ret.valueExpr)))
-      }
+      lastValueExpr = ret.valueExpr
+      lastIsAsync = ret.isAsync
+      // Note: we intentionally do NOT emit an `await` here. The outer .then()
+      // handler will either bind the value to a param (and await it during
+      // binding) or, if the chain ends, the top-level flush will await it.
       continue
     }
 
@@ -452,7 +549,7 @@ function flattenBody(stmts: t.Statement[], ctx: Ctx): t.Statement[] {
     result.push(stmt)
   }
 
-  return result
+  return { stmts: result, valueExpr: lastValueExpr, isAsync: lastIsAsync }
 }
 
 // ---------------------------------------------------------------------------
@@ -571,6 +668,20 @@ function todoComment(msg: string): t.Statement {
 // ---------------------------------------------------------------------------
 // AST helpers
 // ---------------------------------------------------------------------------
+
+/**
+ * Returns true only if the JS source `s` does nothing other than call
+ * `arguments[0].scrollIntoView(...)` (with optional whitespace, semicolons,
+ * and an optional `return` keyword). Anything else — extra statements,
+ * other method calls, property reads — disqualifies the string so the
+ * caller falls back to a faithful page.evaluate() translation.
+ */
+function isPureScrollIntoView(s: string): boolean {
+  const trimmed = s.trim().replace(/;+\s*$/, '')
+  // Allow: `arguments[0].scrollIntoView()`, `...scrollIntoView(true)`,
+  // `...scrollIntoView({block: 'center'})`, optionally prefixed by `return `.
+  return /^(?:return\s+)?arguments\s*\[\s*0\s*\]\s*\.\s*scrollIntoView\s*\([^()]*\)\s*$/.test(trimmed)
+}
 
 function isBrowserCall(node: t.Node, method: string): node is t.CallExpression {
   return (
