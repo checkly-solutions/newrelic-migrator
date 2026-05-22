@@ -41,6 +41,9 @@ export interface NRMonitor {
   sla_threshold: number
   options: MonitorOptions
   tags: string[]
+  /** User-defined entity tags fetched from NerdGraph (key/values pairs).
+   *  Distinct from `tags` which is reserved for legacy free-form labels. */
+  user_tags: Array<{ key: string; values: string[] }>
   script: string | null
   steps: any[] | null
 }
@@ -57,6 +60,7 @@ export function monitorFromApi(d: any): NRMonitor {
     sla_threshold: parseFloat(d.slaThreshold ?? 7.0),
     options: parseOptions(d.options),
     tags: d.tags ?? [],
+    user_tags: [],
     script: null,
     steps: d.steps ?? null,
   }
@@ -82,6 +86,7 @@ export function monitorFromStored(d: any): NRMonitor {
       custom_headers: opts.custom_headers ?? [],
     },
     tags: d.tags ?? [],
+    user_tags: d.user_tags ?? [],
     script: d.script ?? null,
     steps: d.steps ?? null,
   }
@@ -106,6 +111,7 @@ export function monitorToDict(m: NRMonitor): any {
       custom_headers: m.options.custom_headers,
     },
     tags: m.tags,
+    user_tags: m.user_tags,
     script: m.script,
     steps: m.steps,
   }

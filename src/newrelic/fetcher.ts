@@ -17,22 +17,20 @@ export async function fetchMonitorsPaginated(
 ): Promise<[NRMonitor[], any[]]> {
   const monitors: NRMonitor[] = []
   const errors: any[] = []
-  let offset = 0
-  const limit = 100
+  let nextUrl: string | null = null
+  // Hard cap to prevent an infinite loop if the API ever returns a self-referential Link.
+  const maxPages = 1000
 
-  while (true) {
-    let page: any
+  for (let pageNum = 0; pageNum < maxPages; pageNum++) {
+    let page: { monitors: any[]; nextUrl: string | null }
     try {
-      page = await client.getMonitors(offset, limit)
+      page = await client.getMonitorsPage(nextUrl ?? undefined)
     } catch (e: any) {
-      errors.push({ step: 'list_monitors', offset, error: String(e) })
+      errors.push({ step: 'list_monitors', page: pageNum, error: String(e) })
       break
     }
 
-    const pageMonitors: any[] = page?.monitors ?? []
-    const total: number = page?.total ?? 0
-
-    for (const raw of pageMonitors) {
+    for (const raw of page.monitors) {
       try {
         const monitor = monitorFromApi(raw)
         if (filterIds && filterIds.length > 0 && !filterIds.includes(monitor.id)) continue
@@ -42,11 +40,46 @@ export async function fetchMonitorsPaginated(
       }
     }
 
-    offset += pageMonitors.length
-    if (offset >= total || pageMonitors.length === 0) break
+    if (!page.nextUrl) break
+    nextUrl = page.nextUrl
   }
 
   return [monitors, errors]
+}
+
+/**
+ * Enriches each monitor with its user-defined entity tags fetched from
+ * NerdGraph. Tags are batched (25 GUIDs per request, NR's limit) and the
+ * operation is best-effort: a failure on a batch leaves the monitors in
+ * that batch with empty tags rather than aborting the whole step.
+ */
+export async function fetchMonitorTags(
+  client: NewRelicClient,
+  monitors: NRMonitor[],
+): Promise<{ enriched: number; failedBatches: number }> {
+  const BATCH_SIZE = 25
+  let enriched = 0
+  let failedBatches = 0
+
+  for (let i = 0; i < monitors.length; i += BATCH_SIZE) {
+    const batch = monitors.slice(i, i + BATCH_SIZE)
+    const ids = batch.map(m => m.id)
+    let tagsByMonitor: Map<string, Array<{ key: string; values: string[] }>>
+    try {
+      tagsByMonitor = await client.getMonitorTagsBatch(ids)
+    } catch {
+      failedBatches++
+      continue
+    }
+    for (const m of batch) {
+      const tags = tagsByMonitor.get(m.id)
+      if (tags) {
+        m.user_tags = tags
+        enriched++
+      }
+    }
+  }
+  return { enriched, failedBatches }
 }
 
 export async function fetchCredentials(client: NewRelicClient): Promise<[SecureCredential[], any[]]> {
