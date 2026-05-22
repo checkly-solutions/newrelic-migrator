@@ -40,6 +40,7 @@ export class ScriptedApiAsBrowserCheckGenerator extends BaseGenerator {
 
     const checkContent = `import { BrowserCheck } from 'checkly/constructs'
 import * as path from 'path'
+${this.buildGroupImport()}
 
 new BrowserCheck('${logicalId}', {
   name: ${this.tsString(monitor.name)},
@@ -47,7 +48,8 @@ new BrowserCheck('${logicalId}', {
   muted: ${this.tsBool(monitor.status === 'MUTED')},
   frequency: ${frequency},
   locations: ${this.tsLocationsArray(locations)},
-  tags: ${this.buildTagsArray(monitor.locations)},
+  tags: ${this.buildTagsArrayFromMonitor(monitor)},
+  group: ${this.groupReference()},
   code: {
     entrypoint: path.join(__dirname, '${logicalId}.spec.ts'),
   },

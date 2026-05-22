@@ -162,7 +162,11 @@ async function stepDiscover(config: Config): Promise<boolean> {
   const { scaffoldProject } = await import('./checkly/project.js')
 
   // 1. Test connection
-  const client = new NewRelicClient(config.newrelic.api_key, config.newrelic.region)
+  const client = new NewRelicClient(
+    config.newrelic.api_key,
+    config.newrelic.region,
+    config.newrelic.account_id,
+  )
   try {
     await client.testConnection()
   } catch (e: any) {
@@ -190,6 +194,17 @@ async function stepDiscover(config: Config): Promise<boolean> {
   let monitors = config.migration.skip_disabled
     ? allMonitors.filter(m => !isDisabled(m))   // keep ENABLED + MUTED
     : allMonitors                                 // keep everything
+
+  // Enrich each monitor with user-defined entity tags. NR Synthetics REST v3
+  // does not return tags in the monitor payload — they live on the entity in
+  // NerdGraph. This is best-effort: it never aborts the step.
+  const { fetchMonitorTags } = await import('./newrelic/fetcher.js')
+  process.stdout.write(`  Fetching tags for ${monitors.length} monitor(s)...`)
+  const tagSummary = await fetchMonitorTags(client, monitors)
+  console.log(` ${tagSummary.enriched}/${monitors.length} enriched`)
+  if (tagSummary.failedBatches > 0) {
+    console.log(`    (${tagSummary.failedBatches} batch(es) failed — those monitors will have no tags)`)
+  }
 
   saveMonitors(monitors, path.join(rawDir, 'monitors.json'))
 
@@ -416,6 +431,12 @@ async function stepMigrateType(stepName: string, config: Config): Promise<boolea
     return true
   }
 
+  // Every generated check imports the umbrella `migrated-from-nr` group, so
+  // make sure that file exists before we start emitting checks — necessary
+  // when this step is invoked directly without going through `discover`.
+  const { generateMigratedGroup } = await import('./checkly/project.js')
+  generateMigratedGroup(outputDir)
+
   console.log(`  Found ${monitors.length} monitor(s) of type ${nrType}.`)
 
   const checksDir = path.join(outputDir, '__checks__', subdir)
@@ -450,13 +471,21 @@ async function stepMigrateType(stepName: string, config: Config): Promise<boolea
       fs.writeFileSync(filePath, tsContent, 'utf-8')
     }
 
-    const isStub = warnings.some(w => w.toLowerCase().includes('stub') || w.toLowerCase().includes('manual'))
+    // A monitor is a "stub" only when the generator explicitly marks it as
+    // such — typically because the converter could not handle the script and
+    // produced a TODO template. Individual partial-conversion warnings (e.g.
+    // an unrecognized assert method) do NOT downgrade an otherwise successful
+    // conversion to stub status.
+    const isStub = warnings.some(w => /\bstub\b/i.test(w))
+    const hasReviewNote = warnings.some(w => /manual\s+review\s+needed/i.test(w))
     const status = isStub ? 'stub_generated' : 'migrated'
 
     const relPath = path.relative(process.cwd(), filePath)
-    const icon = isStub ? '~' : '✔'
-    const stubNote = isStub ? ' (auto-conversion failed — AI fallback available)' : ''
-    console.log(`    ${icon} ${monitor.name}${stubNote}`)
+    const icon = isStub ? '~' : (hasReviewNote ? '◐' : '✔')
+    const note = isStub
+      ? ' (auto-conversion failed — AI fallback available)'
+      : (hasReviewNote ? ' (partial conversion — review warnings)' : '')
+    console.log(`    ${icon} ${monitor.name}${note}`)
     if (warnings.length > 0) {
       for (const w of warnings) console.log(`      ⚠ ${w}`)
     }
@@ -544,18 +573,39 @@ async function stepCredentials(config: Config): Promise<boolean> {
     return false
   }
 
-  const { loadCredentials } = await import('./newrelic/fetcher.js')
+  const { loadCredentials, loadMonitors } = await import('./newrelic/fetcher.js')
   const { migrateCredentials } = await import('./credentials.js')
   // migrateCredentials is now synchronous — no interactive prompts
 
   const credentials = loadCredentials(credsPath)
   console.log(`  Found ${credentials.length} secure credential(s) in NewRelic.`)
 
-  const results = migrateCredentials(credentials, outputDir)
+  // Load all monitors (with their scripts) so we can detect which credentials
+  // are actually referenced. Without this, every credential is migrated even
+  // if it is orphaned in NewRelic, which leads to dead env vars in Checkly.
+  const scriptsPath = path.join(rawDir, 'monitors_with_scripts.json')
+  const basePath = path.join(rawDir, 'monitors.json')
+  const monitorsPath = fs.existsSync(scriptsPath) ? scriptsPath : basePath
+  const monitors = fs.existsSync(monitorsPath) ? loadMonitors(monitorsPath) : []
+  if (monitors.length === 0) {
+    console.log('  WARNING: no monitors loaded — every credential will be treated as used.')
+    console.log('           Run --step discover first to enable orphan detection.')
+  }
+
+  const results = migrateCredentials(credentials, monitors, outputDir)
 
   fs.writeFileSync(
     path.join(rawDir, 'credential_results.json'),
-    JSON.stringify(results.map(r => ({ key: r.key, description: r.description, status: r.status })), null, 2),
+    JSON.stringify(
+      results.map(r => ({
+        key: r.key,
+        description: r.description,
+        status: r.status,
+        used_by: r.used_by,
+      })),
+      null,
+      2,
+    ),
     'utf-8',
   )
 

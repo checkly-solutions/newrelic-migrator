@@ -1,4 +1,6 @@
+import * as path from 'node:path'
 import { NRMonitor } from '../../newrelic/models.js'
+import { MIGRATED_GROUP_EXPORT, MIGRATED_GROUP_FILE } from '../project.js'
 
 export const LOCATION_MAP: Record<string, string> = {
   AWS_US_EAST_1: 'us-east-1',
@@ -86,7 +88,60 @@ export abstract class BaseGenerator {
   buildTagsArray(nrLocations: string[], extraTags: string[] = []): string {
     const tags = ['migrated-from-newrelic', ...extraTags]
     if (this.hasPrivateLocations(nrLocations)) tags.push('private-location')
-    return `[${tags.map(t => `'${t}'`).join(', ')}]`
+    return `[${tags.map(t => `'${this.escapeTag(t)}'`).join(', ')}]`
+  }
+
+  /**
+   * Builds a Checkly tag array including NR's user-defined entity tags.
+   *   - Each NR tag (key, values[]) is emitted as `key:value` strings, one per value.
+   *   - Empty keys/values are skipped.
+   *   - Keys/values are normalized (whitespace collapsed, quotes escaped) so the
+   *     generated TS array is always syntactically valid.
+   * Use this method from generators that have access to the full monitor —
+   * the older `buildTagsArray(locations, extra)` is kept for callers that
+   * only have locations available.
+   */
+  buildTagsArrayFromMonitor(monitor: NRMonitor, extraTags: string[] = []): string {
+    const tags: string[] = ['migrated-from-newrelic', ...extraTags]
+    if (this.hasPrivateLocations(monitor.locations)) tags.push('private-location')
+    for (const t of monitor.user_tags ?? []) {
+      if (!t.key) continue
+      for (const v of t.values ?? []) {
+        if (v == null || v === '') continue
+        tags.push(`${t.key}:${v}`)
+      }
+    }
+    // Deduplicate while preserving order (NR sometimes returns duplicate values)
+    const seen = new Set<string>()
+    const deduped = tags.filter(t => (seen.has(t) ? false : (seen.add(t), true)))
+    return `[${deduped.map(t => `'${this.escapeTag(t)}'`).join(', ')}]`
+  }
+
+  private escapeTag(t: string): string {
+    return t.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\s+/g, ' ').trim()
+  }
+
+  /**
+   * Returns the `import { migratedFromNrGroup } from '...'` line that a
+   * generated check file needs in order to reference the umbrella group.
+   *
+   * All check files live at `<output>/__checks__/<subdir>/<name>.check.ts`,
+   * and the group file at `<output>/__checks__/migrated-from-nr.group.ts`,
+   * so the relative import is always exactly `../migrated-from-nr.group`.
+   * The `path.relative` computation is kept for robustness in case the
+   * scaffolding layout changes.
+   */
+  buildGroupImport(): string {
+    const fromDir = '__checks__/_subdir_'
+    let rel = path.relative(fromDir, MIGRATED_GROUP_FILE).replace(/\.ts$/, '')
+    if (!rel.startsWith('.')) rel = './' + rel
+    rel = rel.split(path.sep).join('/')
+    return `import { ${MIGRATED_GROUP_EXPORT} } from '${rel}'`
+  }
+
+  /** The expression to assign to a check's `group:` field. */
+  groupReference(): string {
+    return MIGRATED_GROUP_EXPORT
   }
 
   tsBool(value: boolean): string {

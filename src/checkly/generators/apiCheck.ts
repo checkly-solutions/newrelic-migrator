@@ -56,6 +56,7 @@ export class ApiCheckGenerator extends BaseGenerator {
       : `import { ApiCheck, AssertionBuilder } from 'checkly/constructs'`
 
     return `${imports}
+${this.buildGroupImport()}
 
 // ============================================================
 // MIGRATION NOTE — REVIEW REQUIRED
@@ -75,7 +76,8 @@ new ApiCheck('${logicalId}', {
   muted: ${this.tsBool(monitor.status === 'MUTED')},
   frequency: ${frequency},
   locations: ${this.tsLocationsArray(locations)},
-  tags: ${this.buildTagsArray(monitor.locations)},
+  tags: ${this.buildTagsArrayFromMonitor(monitor)},
+  group: ${this.groupReference()},
   request: {
     url: ${this.tsString(uri)},
     method: 'GET',

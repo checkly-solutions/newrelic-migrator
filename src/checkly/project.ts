@@ -1,6 +1,15 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
+/** Logical id of the umbrella group that holds every migrated check. */
+export const MIGRATED_GROUP_LOGICAL_ID = 'migrated-from-nr'
+/** Display name shown in the Checkly UI for the umbrella group. */
+export const MIGRATED_GROUP_NAME = 'Migrated from NewRelic'
+/** Name of the variable exported by the group file (used by generated checks). */
+export const MIGRATED_GROUP_EXPORT = 'migratedFromNrGroup'
+/** Relative path (from outputDir) of the group construct file. */
+export const MIGRATED_GROUP_FILE = path.join('__checks__', 'migrated-from-nr.group.ts')
+
 export function scaffoldProject(checklyAccountId: string, outputDir: string): void {
   for (const subdir of ['__checks__/simple', '__checks__/browser', '__checks__/api', 'raw/scripts']) {
     fs.mkdirSync(path.join(outputDir, subdir), { recursive: true })
@@ -9,6 +18,43 @@ export function scaffoldProject(checklyAccountId: string, outputDir: string): vo
   generatePackageJson(outputDir)
   generateTsConfig(outputDir)
   generateGitignore(outputDir)
+  generateMigratedGroup(outputDir)
+}
+
+/**
+ * Writes the single CheckGroup construct that every migrated check references
+ * via its `group:` field. This keeps the migrated checks isolated under one
+ * UI-visible umbrella so they don't pollute the user's existing config and
+ * can be muted / activated / deleted en masse.
+ *
+ * Safe to call multiple times — the file is overwritten with the same content.
+ */
+export function generateMigratedGroup(outputDir: string): void {
+  const filePath = path.join(outputDir, MIGRATED_GROUP_FILE)
+  const content = `import { CheckGroupV2 } from 'checkly/constructs'
+
+/**
+ * Umbrella group holding every check migrated from NewRelic.
+ *
+ * Every generated check references this group via its \`group:\` field so
+ * that all migrated monitors stay isolated under one UI-visible entry in
+ * Checkly and don't pollute the rest of the account's configuration.
+ *
+ * - Mute, activate, or delete the entire migration cohort by changing
+ *   props on this group instead of editing every check.
+ * - Per-check overrides (locations, tags, frequency) still apply on top
+ *   of any defaults you set here.
+ */
+export const ${MIGRATED_GROUP_EXPORT} = new CheckGroupV2('${MIGRATED_GROUP_LOGICAL_ID}', {
+  name: '${MIGRATED_GROUP_NAME}',
+  activated: true,
+  muted: false,
+  tags: ['migrated-from-newrelic'],
+  locations: [],
+})
+`
+  fs.mkdirSync(path.dirname(filePath), { recursive: true })
+  fs.writeFileSync(filePath, content, 'utf-8')
 }
 
 function generateConfig(outputDir: string): void {

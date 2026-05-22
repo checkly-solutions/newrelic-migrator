@@ -15,6 +15,7 @@ export class BrokenLinksGenerator extends BaseGenerator {
 
     const checkContent = `import { BrowserCheck } from 'checkly/constructs'
 import * as path from 'path'
+${this.buildGroupImport()}
 
 // ============================================================
 // BROKEN LINKS CHECK — migrated from NewRelic BROKEN_LINKS
@@ -28,7 +29,8 @@ new BrowserCheck('${logicalId}', {
   muted: ${this.tsBool(monitor.status === 'MUTED')},
   frequency: ${frequency},
   locations: ${this.tsLocationsArray(locations)},
-  tags: ${this.buildTagsArray(monitor.locations, ['broken-links'])},
+  tags: ${this.buildTagsArrayFromMonitor(monitor, ['broken-links'])},
+  group: ${this.groupReference()},
   code: {
     entrypoint: path.join(__dirname, '${logicalId}.spec.ts'),
   },

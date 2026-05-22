@@ -18,6 +18,7 @@ export class CertCheckGenerator extends BaseGenerator {
     const logicalId = this.getLogicalId(monitor)
 
     const content = `import { UrlMonitor, UrlAssertionBuilder } from 'checkly/constructs'
+${this.buildGroupImport()}
 
 // ============================================================
 // CERT CHECK — migrated from NewRelic CERT_CHECK
@@ -32,7 +33,8 @@ new UrlMonitor('${logicalId}', {
   muted: ${this.tsBool(monitor.status === 'MUTED')},
   frequency: ${frequency},
   locations: ${this.tsLocationsArray(locations)},
-  tags: ${this.buildTagsArray(monitor.locations, ['cert-check'])},
+  tags: ${this.buildTagsArrayFromMonitor(monitor, ['cert-check'])},
+  group: ${this.groupReference()},
   request: {
     url: ${this.tsString(httpsUrl)},
     assertions: [
