@@ -1,0 +1,36 @@
+# Post-migration split — divides the output of the migration into one
+# self-contained Checkly project per target so each can be deployed
+# independently via `npx checkly deploy`.
+#
+# Run order matters: the FIRST target whose `match` regex hits the monitor
+# name wins. Use `match: default` on the LAST target as a catch-all.
+#
+# Each target produces:
+#   output/<dir>/
+#     ├── checkly.config.ts           (projectName + logicalId from below)
+#     ├── package.json
+#     ├── tsconfig.json
+#     ├── .gitignore
+#     └── __checks__/
+#         ├── migrated-from-nr.group.ts
+#         ├── simple/   <copied .check.ts files>
+#         ├── browser/  <copied .check.ts + .spec.ts files>
+#         └── api/
+#
+# Run: npx tsx src/split.ts            (uses split.yml by default)
+#      npx tsx src/split.ts --clean    (wipe target dirs before copying)
+
+targets:
+  # Configteq (Checkly account A) — monitors whose name contains "JLR"
+  # as a whole word, case-insensitive. Matches "(JLR) ...", "... - JLR", etc.
+  # Excludes coincidental substrings like "jlrish" thanks to \b boundaries.
+  - dir: jlr
+    project_name: "Configteq — Migrated from NewRelic"
+    logical_id: configteq-nr-migrated
+    match: '\bJLR\b'
+
+  # Storyteq (Checkly account B) — everything that did not match above.
+  - dir: other
+    project_name: "Storyteq — Migrated from NewRelic"
+    logical_id: storyteq-nr-migrated
+    match: default
