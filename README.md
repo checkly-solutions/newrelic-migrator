@@ -144,7 +144,7 @@ New Relic Synthetics ships seven source monitor types. Each row is the authorita
 
 | NewRelic type | Checkly construct | Status | Notes |
 |---|---|---|---|
-| SIMPLE | **UrlMonitor** when no custom headers / body / assertions on response content, else **ApiCheck** | ⚠️ Routes to UrlMonitor regardless today | Smart routing based on `options.custom_headers` + `options.validation_string` is a follow-up. |
+| SIMPLE | **UrlMonitor** when no custom headers and no response-body assertion, else **ApiCheck** | ✅ Implemented | Routing is driven by `options.custom_headers` (non-empty → ApiCheck) and `options.validation_string` (set → ApiCheck + `textBody().contains(...)` assertion). When NR's `response_validation_enabled` is false but a `validation_string` is set, the ApiCheck still emits the assertion and prints a WARNING so the operator can drop it if the original monitor was not enforcing it. |
 | CERT_CHECK | **SslMonitor** | ✅ Fully automated | NR `certificateExpiration` → `sslConfig.alertDaysBeforeExpiry` + hard `daysUntilExpiry > N` assertion |
 | BROKEN_LINKS | **BrowserCheck** (link crawler) | ✅ Automated | Playwright script crawls all links |
 | BROWSER | **BrowserCheck** | ✅ Automated | Simple `page.goto()` + assertion |
@@ -156,7 +156,7 @@ New Relic Synthetics ships seven source monitor types. Each row is the authorita
 
 | Checkly construct | Why not produced |
 |---|---|
-| `ApiCheck` | New Relic SIMPLE lands in UrlMonitor by default. The smart-routing follow-up will promote header/body-rich SIMPLE monitors here. SCRIPT_API also lands here when the script is pure HTTP. |
+| `ApiCheck` (follow-up) | SCRIPT_API will land here when the script is pure HTTP (uses `$http` without `$browser`). Currently SCRIPT_API always goes to BrowserCheck; smart routing is the next follow-up. SIMPLE monitors already route to ApiCheck when headers or a validation string is present. |
 | `TcpMonitor` | New Relic Synthetics has no TCP check type. |
 | `DnsMonitor` | New Relic Synthetics has no DNS check type. |
 | `IcmpMonitor` | New Relic Synthetics has no ICMP check type. |
