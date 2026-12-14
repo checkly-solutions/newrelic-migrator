@@ -149,14 +149,14 @@ New Relic Synthetics ships seven source monitor types. Each row is the authorita
 | BROKEN_LINKS | **BrowserCheck** (link crawler) | ✅ Automated | Playwright script crawls all links |
 | BROWSER | **BrowserCheck** | ✅ Automated | Simple `page.goto()` + assertion |
 | SCRIPT_BROWSER | **BrowserCheck** | ✅ Auto-converted | Selenium `$browser`/`$driver` → Playwright (AST-based) |
-| SCRIPT_API | **MultiStepCheck** for pure `$http` scripts, **BrowserCheck** when the script uses `$browser` | ⚠️ Routes all to BrowserCheck today | Smart routing to MultiStepCheck for API-only scripts is a follow-up. BrowserCheck still works but is heavier than necessary. |
+| SCRIPT_API | **MultiStepCheck** when the converted spec uses only the `request` fixture (no `page.*`), else **BrowserCheck** | ✅ Implemented | The AST-based `$http` → Playwright converter has always emitted request-fixture code. This PR adds the construct-selection step: the generator scans the converted spec and routes to MultiStepCheck when it contains no `page.*` references and is not a stub. Falls back to BrowserCheck for scripts that touch browser APIs or need manual conversion. |
 | STEP_MONITOR | **BrowserCheck** | ✅ Implemented (AI-assisted conversion) | Investigation finding: NR STEP_MONITOR is exclusively a no-code browser monitor. Every step type (Assert Modal, Assert Text, Assert Title, Assert Element, Click Element, Dismiss Modal, Double Click, Enter Secure Credential, Hover, Locate by CSS/HTML ID/Xpath/value, Navigate to URL, Select from Dropdown, Type Text) is a browser interaction — there is no API-step variant. So there is no routing decision to make here. BrowserCheck is always the right target. |
 
 ### Checkly constructs with no New Relic equivalent
 
 | Checkly construct | Why not produced |
 |---|---|
-| `ApiCheck` (follow-up) | SCRIPT_API will land here when the script is pure HTTP (uses `$http` without `$browser`). Currently SCRIPT_API always goes to BrowserCheck; smart routing is the next follow-up. SIMPLE monitors already route to ApiCheck when headers or a validation string is present. |
+| `ApiCheck` | New Relic has no single-request API test type that carries headers/body in a way that maps better to ApiCheck than MultiStepCheck. SIMPLE monitors route here when they carry headers or a validation string. |
 | `TcpMonitor` | New Relic Synthetics has no TCP check type. |
 | `DnsMonitor` | New Relic Synthetics has no DNS check type. |
 | `IcmpMonitor` | New Relic Synthetics has no ICMP check type. |
