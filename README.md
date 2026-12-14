@@ -138,15 +138,37 @@ npx tsx src/cli.ts --step scripted-api --test
 
 ## Monitor type mapping
 
-| NewRelic type | Checkly construct | Status |
-|---|---|---|
-| SIMPLE | `UrlMonitor` | ✅ Fully automated |
-| CERT_CHECK | `SslMonitor` | ✅ Fully automated. NR `certificateExpiration` → `sslConfig.alertDaysBeforeExpiry` + hard `daysUntilExpiry > N` assertion |
-| BROKEN_LINKS | `BrowserCheck` (link crawler) | ✅ Automated — Playwright script crawls all links |
-| BROWSER | `BrowserCheck` | ✅ Automated — simple `page.goto()` + assertion |
-| SCRIPT_BROWSER | `BrowserCheck` | ✅ Auto-converted — Selenium `$browser`/`$driver` → Playwright (AST-based) |
-| SCRIPT_API | `BrowserCheck` | ✅ Auto-converted — `$http` callbacks → Playwright `request` fixture (AST-based) |
-| STEP_MONITOR | `BrowserCheck` stub | ⚠ AI-assisted conversion required (JSON steps → Playwright) |
+New Relic Synthetics ships seven source monitor types. Each row is the authoritative mapping to the best-fit Checkly construct.
+
+### New Relic source types → Checkly constructs
+
+| NewRelic type | Checkly construct | Status | Notes |
+|---|---|---|---|
+| SIMPLE | **UrlMonitor** when no custom headers / body / assertions on response content, else **ApiCheck** | ⚠️ Routes to UrlMonitor regardless today | Smart routing based on `options.custom_headers` + `options.validation_string` is a follow-up. |
+| CERT_CHECK | **SslMonitor** | ✅ Fully automated | NR `certificateExpiration` → `sslConfig.alertDaysBeforeExpiry` + hard `daysUntilExpiry > N` assertion |
+| BROKEN_LINKS | **BrowserCheck** (link crawler) | ✅ Automated | Playwright script crawls all links |
+| BROWSER | **BrowserCheck** | ✅ Automated | Simple `page.goto()` + assertion |
+| SCRIPT_BROWSER | **BrowserCheck** | ✅ Auto-converted | Selenium `$browser`/`$driver` → Playwright (AST-based) |
+| SCRIPT_API | **MultiStepCheck** for pure `$http` scripts, **BrowserCheck** when the script uses `$browser` | ⚠️ Routes all to BrowserCheck today | Smart routing to MultiStepCheck for API-only scripts is a follow-up. BrowserCheck still works but is heavier than necessary. |
+| STEP_MONITOR | **MultiStepCheck** when steps are API-only, else **BrowserCheck** | ⚠️ BrowserCheck stub only (AI-assisted conversion) | Same follow-up as SCRIPT_API. |
+
+### Checkly constructs with no New Relic equivalent
+
+| Checkly construct | Why not produced |
+|---|---|
+| `ApiCheck` | New Relic SIMPLE lands in UrlMonitor by default. The smart-routing follow-up will promote header/body-rich SIMPLE monitors here. SCRIPT_API also lands here when the script is pure HTTP. |
+| `TcpMonitor` | New Relic Synthetics has no TCP check type. |
+| `DnsMonitor` | New Relic Synthetics has no DNS check type. |
+| `IcmpMonitor` | New Relic Synthetics has no ICMP check type. |
+| `TracerouteMonitor` | New Relic Synthetics has no traceroute check type. |
+| `GrpcMonitor` | New Relic Synthetics has no gRPC check type. |
+| `HeartbeatMonitor` | New Relic Synthetics has no scheduled-job heartbeat type. |
+| `PlaywrightCheck` | Checkly-native multi-browser suite construct; no NR source counterpart. |
+| `AgenticCheck` | Checkly-native AI-driven monitor; no NR source counterpart. |
+
+### Runtime audit against Checkly's live construct list
+
+The `--step discover` command hits Checkly's official docs index (`/docs/llms.txt`) at startup and prints an audit line. If Checkly ships a construct that isn't in this migrator's known set (`src/checkly/types-check.ts`), discover prints a `⚠` warning naming the new construct and pointing you here. The migration continues regardless — the audit is a passive signal, never a gate. Update `KNOWN_CHECKLY_TYPES` and `NEWRELIC_MIGRATOR_PRODUCES` in that file when you teach a new mapping.
 
 ### Script auto-conversion
 

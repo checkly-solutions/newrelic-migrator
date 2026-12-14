@@ -151,6 +151,12 @@ async function main() {
 async function stepDiscover(config: Config): Promise<boolean> {
   console.log('\n[discover] Scanning NewRelic account...')
 
+  // Passive audit against Checkly's live construct list. Warns if Checkly
+  // ships a construct this migrator does not know about. Never fatal.
+  const { auditChecklyTypes, logAuditResult } = await import('./checkly/types-check.js')
+  const audit = await auditChecklyTypes()
+  logAuditResult(audit)
+
   const outputDir = config.migration.output_dir
   const rawDir = path.join(outputDir, 'raw')
   fs.mkdirSync(rawDir, { recursive: true })
