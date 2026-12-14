@@ -70,7 +70,7 @@ npx tsx src/cli.ts --step <name>
 |---|---|
 | `discover` | Connects to NewRelic, fetches all monitors + credentials + scripts, scaffolds the Checkly project, installs dependencies in `output/`, prints a summary and the list of commands to run next |
 | `availability` | Migrates **Availability** (SIMPLE) monitors → Checkly `UrlMonitor` |
-| `ssl` | Migrates **SSL Certificate Check** (CERT_CHECK) monitors → Checkly `UrlMonitor` (SSL expiry is monitored natively) |
+| `ssl` | Migrates **SSL Certificate Check** (CERT_CHECK) monitors → Checkly `SslMonitor` (purpose-built TLS cert monitor with expiry, chain, and baseline assertions) |
 | `broken-links` | Migrates **Broken Link** (BROKEN_LINKS) monitors → Playwright link crawler `BrowserCheck` |
 | `browser` | Migrates **Page Load Performance** (BROWSER) monitors → `BrowserCheck` with simple `page.goto()` |
 | `scripted-browser` | Migrates **Scripted Browser** (SCRIPT_BROWSER) monitors → `BrowserCheck` (auto-converted from Selenium) |
@@ -141,7 +141,7 @@ npx tsx src/cli.ts --step scripted-api --test
 | NewRelic type | Checkly construct | Status |
 |---|---|---|
 | SIMPLE | `UrlMonitor` | ✅ Fully automated |
-| CERT_CHECK | `UrlMonitor` | ✅ Fully automated (SSL expiry monitored natively) |
+| CERT_CHECK | `SslMonitor` | ✅ Fully automated. NR `certificateExpiration` → `sslConfig.alertDaysBeforeExpiry` + hard `daysUntilExpiry > N` assertion |
 | BROKEN_LINKS | `BrowserCheck` (link crawler) | ✅ Automated — Playwright script crawls all links |
 | BROWSER | `BrowserCheck` | ✅ Automated — simple `page.goto()` + assertion |
 | SCRIPT_BROWSER | `BrowserCheck` | ✅ Auto-converted — Selenium `$browser`/`$driver` → Playwright (AST-based) |
@@ -279,7 +279,8 @@ output/
 │       └── *.json            ← NR step definitions (reference)
 │
 ├── __checks__/
-│   ├── simple/                # UrlMonitor checks (SIMPLE + CERT_CHECK)
+│   ├── simple/                # UrlMonitor checks (SIMPLE)
+│   ├── ssl/                   # SslMonitor checks (CERT_CHECK)
 │   └── browser/               # BrowserCheck checks (all other types)
 │       ├── my-monitor.check.ts
 │       └── my-monitor.spec.ts
