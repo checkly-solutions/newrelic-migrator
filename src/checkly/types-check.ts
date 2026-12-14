@@ -33,7 +33,8 @@ const KNOWN_CHECKLY_TYPES: ReadonlySet<string> = new Set([
 
 /** What this migrator currently produces. */
 const NEWRELIC_MIGRATOR_PRODUCES: ReadonlySet<string> = new Set([
-  'UrlMonitor',    // SIMPLE
+  'UrlMonitor',    // SIMPLE (no headers / no body assertion)
+  'ApiCheck',      // SIMPLE (headers set OR validation_string set)
   'SslMonitor',    // CERT_CHECK
   'BrowserCheck',  // BROWSER, BROKEN_LINKS, SCRIPT_BROWSER, SCRIPT_API, STEP_MONITOR (today)
 ])

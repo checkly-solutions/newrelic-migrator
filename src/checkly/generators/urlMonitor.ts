@@ -4,17 +4,21 @@ import { BaseGenerator, GenerateResult } from './base.js'
 /**
  * Migrates NR Availability monitors (SIMPLE) to Checkly.
  *
- * Two output shapes depending on the source monitor:
- *   - UrlMonitor: pure status-code + SSL check (default)
- *   - ApiCheck:   when the NR monitor has a non-empty validation_string,
- *                 because UrlMonitor cannot assert on response body.
+ * Two output shapes depending on what the source monitor actually watches:
+ *   - UrlMonitor: pure URL reachability check. Status code + SSL. No
+ *                 headers, no body assertion. This is what most SIMPLE
+ *                 monitors are, and it is the cheapest primitive.
+ *   - ApiCheck:   when the SIMPLE monitor carries anything UrlMonitor
+ *                 cannot express. Two triggers today:
+ *                   1. `options.validation_string` is set (body assertion)
+ *                   2. `options.custom_headers` is non-empty (headers)
+ *                 Either one is enough.
  *
  * Why two targets rather than always emitting ApiCheck?
- *   - UrlMonitor is cheaper and faster: it's the right primitive for a
- *     plain "is this URL up?" check, which is what most NR Availability
- *     monitors actually do.
- *   - ApiCheck adds full request/response handling — only needed when the
- *     NR monitor asserts on response body.
+ *   - UrlMonitor is cheaper and faster: it's the right primitive for
+ *     "is this URL up?", which is what most NR Availability monitors do.
+ *   - ApiCheck adds full request/response handling — only needed when
+ *     the NR monitor asserts on response body or sends custom headers.
  */
 export class UrlMonitorGenerator extends BaseGenerator {
   generate(monitor: NRMonitor): GenerateResult {
@@ -29,13 +33,16 @@ export class UrlMonitorGenerator extends BaseGenerator {
     const uri = monitor.uri ?? 'https://example.com'
     const opts = monitor.options
 
-    if (opts.validation_string) {
-      // Body content assertion required → emit an ApiCheck.
+    const hasValidationString = Boolean(opts.validation_string)
+    const hasCustomHeaders = Array.isArray(opts.custom_headers) && opts.custom_headers.length > 0
+
+    if (hasValidationString || hasCustomHeaders) {
+      // UrlMonitor cannot carry headers or body assertions — route to ApiCheck.
       // Note the NR `response_validation_enabled` flag: when false, the
       // string is configured but not actively enforced. We still emit the
       // assertion (so the migrated check has the same intent) but warn so
       // the user can decide whether to keep or remove it post-migration.
-      if (!opts.response_validation_enabled) {
+      if (hasValidationString && !opts.response_validation_enabled) {
         warnings.push(
           `validation_string is set ('${opts.validation_string}') but response_validation_enabled=false in NewRelic — ` +
           'assertion is emitted in the ApiCheck for parity, but you may want to drop it if the original monitor was not enforcing it',
@@ -96,6 +103,14 @@ new UrlMonitor('${logicalId}', {
     const customHeaders = this.buildCustomHeadersArray(monitor.options.custom_headers)
     const headersBlock = customHeaders ? `\n    headers: ${customHeaders},` : ''
 
+    const assertions: string[] = [
+      `      AssertionBuilder.statusCode().lessThan(400),`,
+      `      AssertionBuilder.responseTime().lessThan(30000),`,
+    ]
+    if (validationString) {
+      assertions.push(`      AssertionBuilder.textBody().contains(${this.tsString(validationString)}),`)
+    }
+
     return `import { ApiCheck, AssertionBuilder } from 'checkly/constructs'
 ${this.buildGroupImport()}
 
@@ -113,9 +128,7 @@ new ApiCheck('${logicalId}', {
     followRedirects: ${followRedirects},
     skipSSL: ${skipSSL},${headersBlock}
     assertions: [
-      AssertionBuilder.statusCode().lessThan(400),
-      AssertionBuilder.responseTime().lessThan(30000),
-      AssertionBuilder.textBody().contains(${this.tsString(validationString)}),
+${assertions.join('\n')}
     ],
   },
 })

@@ -43,7 +43,7 @@ const NR_TYPE_LABEL: Record<string, string> = {
 }
 
 const STEP_CHECKLY_TYPE: Record<string, string> = {
-  'availability':     'UrlMonitor',
+  'availability':     'UrlMonitor or ApiCheck',
   'ssl':              'SslMonitor',
   'broken-links':     'BrowserCheck (link crawler)',
   'browser':          'BrowserCheck',
@@ -76,7 +76,7 @@ program
 Steps:
   discover          Scan NR account, fetch all monitors + credentials + scripts,
                     generate project scaffold, print discovery report with next commands
-  availability      Migrate Availability (SIMPLE) monitors → UrlMonitor
+  availability      Migrate Availability (SIMPLE) monitors → UrlMonitor (pure uptime) or ApiCheck (headers or body assertion)
   ssl               Migrate SSL Certificate Check (CERT_CHECK) → SslMonitor
   broken-links      Migrate Broken Link (BROKEN_LINKS) → BrowserCheck crawler
   browser           Migrate Page Load Performance (BROWSER) → BrowserCheck
