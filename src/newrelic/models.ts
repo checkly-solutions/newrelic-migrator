@@ -5,6 +5,14 @@ export interface MonitorOptions {
   treat_redirect_as_failure: boolean
   response_validation_enabled: boolean
   custom_headers: any[]
+  /**
+   * CERT_CHECK monitors only: days remaining before expiration that trigger a
+   * failure. Mirrors NewRelic's `certificateExpiration` property. Null when
+   * the source monitor is not a cert check or the value was not surfaced by
+   * the API — the SslMonitor generator falls back to Checkly's default
+   * (20 days) in that case.
+   */
+  certificate_expiration: number | null
 }
 
 function parseOptions(d: any): MonitorOptions {
@@ -16,6 +24,7 @@ function parseOptions(d: any): MonitorOptions {
     treat_redirect_as_failure: d.treatRedirectAsFailure ?? false,
     response_validation_enabled: d.responseValidationEnabled ?? false,
     custom_headers: d.customHeaders ?? [],
+    certificate_expiration: d.certificateExpiration ?? d.daysUntilExpiration ?? null,
   }
 }
 
@@ -27,6 +36,7 @@ function defaultOptions(): MonitorOptions {
     treat_redirect_as_failure: false,
     response_validation_enabled: false,
     custom_headers: [],
+    certificate_expiration: null,
   }
 }
 
@@ -84,6 +94,7 @@ export function monitorFromStored(d: any): NRMonitor {
       treat_redirect_as_failure: opts.treat_redirect_as_failure ?? false,
       response_validation_enabled: opts.response_validation_enabled ?? false,
       custom_headers: opts.custom_headers ?? [],
+      certificate_expiration: opts.certificate_expiration ?? null,
     },
     tags: d.tags ?? [],
     user_tags: d.user_tags ?? [],
@@ -109,6 +120,7 @@ export function monitorToDict(m: NRMonitor): any {
       treat_redirect_as_failure: m.options.treat_redirect_as_failure,
       response_validation_enabled: m.options.response_validation_enabled,
       custom_headers: m.options.custom_headers,
+      certificate_expiration: m.options.certificate_expiration,
     },
     tags: m.tags,
     user_tags: m.user_tags,

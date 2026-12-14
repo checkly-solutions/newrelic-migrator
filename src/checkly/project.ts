@@ -11,7 +11,7 @@ export const MIGRATED_GROUP_EXPORT = 'migratedFromNrGroup'
 export const MIGRATED_GROUP_FILE = path.join('__checks__', 'migrated-from-nr.group.ts')
 
 export function scaffoldProject(checklyAccountId: string, outputDir: string): void {
-  for (const subdir of ['__checks__/simple', '__checks__/browser', '__checks__/api', 'raw/scripts']) {
+  for (const subdir of ['__checks__/simple', '__checks__/ssl', '__checks__/browser', '__checks__/api', 'raw/scripts']) {
     fs.mkdirSync(path.join(outputDir, subdir), { recursive: true })
   }
   generateConfig(outputDir)
@@ -94,7 +94,8 @@ function generatePackageJson(outputDir: string): void {
       deploy: 'npx checkly deploy',
     },
     devDependencies: {
-      checkly: '^7.0.0',
+      // 8.15.0+ required for the SslMonitor construct used by the SSL step.
+      checkly: '^8.15.0',
       '@playwright/test': '^1.40.0',
       typescript: '^5.0.0',
       jiti: '^2.0.0',
