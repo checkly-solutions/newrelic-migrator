@@ -150,7 +150,7 @@ New Relic Synthetics ships seven source monitor types. Each row is the authorita
 | BROWSER | **BrowserCheck** | ✅ Automated | Simple `page.goto()` + assertion |
 | SCRIPT_BROWSER | **BrowserCheck** | ✅ Auto-converted | Selenium `$browser`/`$driver` → Playwright (AST-based) |
 | SCRIPT_API | **MultiStepCheck** for pure `$http` scripts, **BrowserCheck** when the script uses `$browser` | ⚠️ Routes all to BrowserCheck today | Smart routing to MultiStepCheck for API-only scripts is a follow-up. BrowserCheck still works but is heavier than necessary. |
-| STEP_MONITOR | **MultiStepCheck** when steps are API-only, else **BrowserCheck** | ⚠️ BrowserCheck stub only (AI-assisted conversion) | Same follow-up as SCRIPT_API. |
+| STEP_MONITOR | **BrowserCheck** | ✅ Implemented (AI-assisted conversion) | Investigation finding: NR STEP_MONITOR is exclusively a no-code browser monitor. Every step type (Assert Modal, Assert Text, Assert Title, Assert Element, Click Element, Dismiss Modal, Double Click, Enter Secure Credential, Hover, Locate by CSS/HTML ID/Xpath/value, Navigate to URL, Select from Dropdown, Type Text) is a browser interaction — there is no API-step variant. So there is no routing decision to make here. BrowserCheck is always the right target. |
 
 ### Checkly constructs with no New Relic equivalent
 
