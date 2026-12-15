@@ -1,10 +1,16 @@
 /**
- * Migrates NewRelic SCRIPT_API monitors to Checkly BrowserChecks.
+ * Migrates NewRelic SCRIPT_API monitors to a Checkly check that preserves
+ * the original script's full flow (multi-step, conditional, assertions).
  *
- * Instead of converting to an ApiCheck (declarative), we convert the
- * original $http script to a Playwright test using the `request` fixture.
- * This preserves the full script logic (multi-step, conditional, etc.)
- * and achieves higher conversion coverage.
+ * Target selection:
+ *   - MultiStepCheck: when the converted Playwright spec uses only the
+ *     `request` fixture — no `page.*` calls, no browser-only operations.
+ *     Pure-HTTP SCRIPT_API monitors land here. Cheaper to run than a
+ *     BrowserCheck because no Chromium is spun up.
+ *   - BrowserCheck: when the converted spec touches `page.*` (rare for
+ *     SCRIPT_API) or when the auto-conversion falls back to a stub, in
+ *     which case the developer may reach for browser APIs while fixing
+ *     it up. Safe fallback — keeps the migration lossless.
  */
 
 import { NRMonitor, isEnabled } from '../../newrelic/models.js'
@@ -38,11 +44,19 @@ export class ScriptedApiAsBrowserCheckGenerator extends BaseGenerator {
 
     const logicalId = this.getLogicalId(monitor)
 
-    const checkContent = `import { BrowserCheck } from 'checkly/constructs'
+    // Pure-HTTP check: no `page.` references in the generated spec and the
+    // converter produced real code (not a stub). Route to MultiStepCheck.
+    const isPureRequest = this.isPureRequestSpec(specContent)
+    const construct = isPureRequest ? 'MultiStepCheck' : 'BrowserCheck'
+    if (isPureRequest) {
+      warnings.push('Routed to MultiStepCheck (converted spec uses only the request fixture, no browser).')
+    }
+
+    const checkContent = `import { ${construct} } from 'checkly/constructs'
 import * as path from 'path'
 ${this.buildGroupImport()}
 
-new BrowserCheck('${logicalId}', {
+new ${construct}('${logicalId}', {
   name: ${this.tsString(monitor.name)},
   activated: ${this.tsBool(isEnabled(monitor))},
   muted: ${this.tsBool(monitor.status === 'MUTED')},
@@ -56,6 +70,27 @@ new BrowserCheck('${logicalId}', {
 })
 `
     return [[checkContent, specContent], warnings]
+  }
+
+  /**
+   * True when the generated spec contains no `page.*` references and no
+   * stub comment. Stub specs reference `page.goto(...)` in placeholder
+   * code; a successful pure-HTTP conversion only touches the `request`
+   * fixture.
+   *
+   * The check is intentionally conservative: anything that matches
+   * `page.<identifier>` keeps us on BrowserCheck. False negatives (routing
+   * a pure-HTTP script to BrowserCheck) are safe — the script still runs;
+   * MultiStepCheck is just the more efficient target.
+   */
+  private isPureRequestSpec(spec: string): boolean {
+    if (/MIGRATION STUB/.test(spec)) return false
+    if (/\bpage\s*\./.test(spec)) return false
+    if (/\bawait\s+browser\./.test(spec)) return false
+    // Guarantee the spec actually uses the request fixture — otherwise
+    // it may be a converted script that compiled away all HTTP calls.
+    if (!/\brequest\s*\./.test(spec) && !/\{\s*request\s*\}/.test(spec)) return false
+    return true
   }
 
   getSpecFilename(monitor: NRMonitor): string {

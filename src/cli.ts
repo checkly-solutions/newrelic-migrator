@@ -48,7 +48,7 @@ const STEP_CHECKLY_TYPE: Record<string, string> = {
   'broken-links':     'BrowserCheck (link crawler)',
   'browser':          'BrowserCheck',
   'scripted-browser': 'BrowserCheck (auto-converted from Selenium)',
-  'scripted-api':     'BrowserCheck (auto-converted from $http)',
+  'scripted-api':     'MultiStepCheck (pure-$http) or BrowserCheck (fallback)',
   'step-monitor':     'BrowserCheck',
 }
 
@@ -81,7 +81,7 @@ Steps:
   broken-links      Migrate Broken Link (BROKEN_LINKS) → BrowserCheck crawler
   browser           Migrate Page Load Performance (BROWSER) → BrowserCheck
   scripted-browser  Migrate Scripted Browser (SCRIPT_BROWSER) → BrowserCheck (auto-converted)
-  scripted-api      Migrate Scripted API (SCRIPT_API) → BrowserCheck (auto-converted via request fixture)
+  scripted-api      Migrate Scripted API (SCRIPT_API) → MultiStepCheck (pure-$http) or BrowserCheck (fallback) via request fixture
   step-monitor      Migrate Step Monitor (STEP_MONITOR) → BrowserCheck (AI-assisted, no auto-conversion)
   credentials       Export secure credential keys → output/.env (fill values manually)
   report            Generate final migration report

@@ -33,10 +33,11 @@ const KNOWN_CHECKLY_TYPES: ReadonlySet<string> = new Set([
 
 /** What this migrator currently produces. */
 const NEWRELIC_MIGRATOR_PRODUCES: ReadonlySet<string> = new Set([
-  'UrlMonitor',    // SIMPLE (no headers / no body assertion)
-  'ApiCheck',      // SIMPLE (headers set OR validation_string set)
-  'SslMonitor',    // CERT_CHECK
-  'BrowserCheck',  // BROWSER, BROKEN_LINKS, SCRIPT_BROWSER, SCRIPT_API, STEP_MONITOR (today)
+  'UrlMonitor',     // SIMPLE (no headers / no body assertion)
+  'ApiCheck',       // SIMPLE (headers set OR validation_string set)
+  'SslMonitor',     // CERT_CHECK
+  'MultiStepCheck', // SCRIPT_API (when the converted spec is request-only)
+  'BrowserCheck',   // BROWSER, BROKEN_LINKS, SCRIPT_BROWSER, SCRIPT_API fallback, STEP_MONITOR
 ])
 
 export interface CheckTypeAuditResult {
